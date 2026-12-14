@@ -13,7 +13,6 @@ import java.util.Optional;
 public class ClassificationService {
 
     private static final Logger log = LoggerFactory.getLogger(ClassificationService.class);
-
     private final SignatureRegistryRepository registryRepository;
 
     public ClassificationService(SignatureRegistryRepository registryRepository) {
@@ -21,38 +20,25 @@ public class ClassificationService {
     }
 
     public String classify(EventRequest request) {
+        String projectCode = request.getProjectCode() != null ? request.getProjectCode().trim() : "DEFAULT";
+        String integrationName = request.getIntegrationName() != null ? request.getIntegrationName().trim() : "";
+        String errorCode = request.getErrorCode() != null ? request.getErrorCode().trim() : "";
 
-        // 1. Check Integration Name in Signature Registry
-        if (request.getIntegrationName() != null && !request.getIntegrationName().trim().isEmpty()) {
-            Optional<SignatureRegistry> match = registryRepository
-                    .findByPatternNameIgnoreCase(request.getIntegrationName().trim());
+        if (!integrationName.isEmpty()) {
+            Optional<SignatureRegistry> match = registryRepository.findByProjectCodeAndPatternNameIgnoreCase(projectCode, integrationName);
             if (match.isPresent()) {
                 return match.get().getCategory();
             }
         }
 
-        // 2. Check Error Code in Signature Registry
-        if (request.getErrorCode() != null && !request.getErrorCode().trim().isEmpty()) {
-            Optional<SignatureRegistry> match = registryRepository
-                    .findByPatternNameIgnoreCase(request.getErrorCode().trim());
+        if (!errorCode.isEmpty()) {
+            Optional<SignatureRegistry> match = registryRepository.findByProjectCodeAndPatternNameIgnoreCase(projectCode, errorCode);
             if (match.isPresent()) {
                 return match.get().getCategory();
             }
         }
 
-        // 3. Fallback: Check for default integration pattern in DB
-        Optional<SignatureRegistry> defaultMatch = registryRepository
-                .findByPatternNameIgnoreCase("DMART_DEFAULT_INTEGRATION");
-        if (defaultMatch.isPresent()) {
-            log.info("No exact match found for integrationName: '{}' or errorCode: '{}'. Using database default category.", 
-                    request.getIntegrationName(), request.getErrorCode());
-            return defaultMatch.get().getCategory();
-        }
-
-        // 4. In-Memory Fallback: Avoid throwing exceptions if DB registry entry is missing
-        log.warn("Category not present in database registry for integrationName: '{}' or errorCode: '{}'. Falling back to default 'DMART_SUPPORT_ISSUE'.", 
-                request.getIntegrationName(), request.getErrorCode());
-
-        return "DMART_SUPPORT_ISSUE";
+        log.warn("Unregistered signature for Project: '{}', Integration: '{}'", projectCode, integrationName);
+        return null;
     }
 }

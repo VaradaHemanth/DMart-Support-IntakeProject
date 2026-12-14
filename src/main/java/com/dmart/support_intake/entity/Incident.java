@@ -11,14 +11,15 @@ public class Incident {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    @Column(name = "project_code", nullable = false)
+    private String projectCode; // <-- Add this field
+
     private String signatureHash;
     private String jiraKey;
     private String integrationName;
     private String node;
     private String errorCode;
     private String env;
-    
-    // కొత్తగా ఈ ఫీల్డ్ ని యాడ్ చేయండి
     private String orderNo;
 
     private String status;
@@ -33,6 +34,10 @@ public class Incident {
 
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
+
+    // Add Getter and Setter for projectCode
+    public String getProjectCode() { return projectCode; }
+    public void setProjectCode(String projectCode) { this.projectCode = projectCode; }
 
     public String getSignatureHash() { return signatureHash; }
     public void setSignatureHash(String signatureHash) { this.signatureHash = signatureHash; }
@@ -51,7 +56,6 @@ public class Incident {
 
     public String getEnv() { return env; }
     public void setEnv(String env) { this.env = env; }
-
 
     public String getOrderNo() { return orderNo; }
     public void setOrderNo(String orderNo) { this.orderNo = orderNo; }

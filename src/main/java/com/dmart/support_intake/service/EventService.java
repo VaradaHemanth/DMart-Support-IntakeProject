@@ -2,11 +2,12 @@ package com.dmart.support_intake.service;
 
 import com.dmart.support_intake.dto.EventRequest;
 import com.dmart.support_intake.dto.EventResponse;
+import com.dmart.support_intake.entity.AuditLog;
 import com.dmart.support_intake.entity.Incident;
+import com.dmart.support_intake.repository.AuditLogRepository;
 import com.dmart.support_intake.repository.IncidentRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -22,77 +23,95 @@ public class EventService {
     private final ClassificationService classificationService;
     private final JiraService jiraService;
     private final IncidentRepository incidentRepository;
+    private final AuditLogRepository auditLogRepository;
 
     public EventService(
             SignatureService signatureService,
             ClassificationService classificationService,
             JiraService jiraService,
-            IncidentRepository incidentRepository
+            IncidentRepository incidentRepository,
+            AuditLogRepository auditLogRepository
     ) {
         this.signatureService = signatureService;
         this.classificationService = classificationService;
         this.jiraService = jiraService;
         this.incidentRepository = incidentRepository;
+        this.auditLogRepository = auditLogRepository;
     }
 
-    /**
-     * Ingests, Deduplicates, Classifies, and Registers Incoming Support Events
-     */
     @Transactional
     public EventResponse processEvent(EventRequest request) {
-        // Step 1: Generate SHA-256 Signature Hash for Deduplication
+        Instant now = Instant.now();
+
+        // --- 1. FALSE CASE HANDLING: Stamped in Audit Logs ---
+        if (!request.isIssue()) {
+            AuditLog auditLog = new AuditLog();
+            auditLog.setProjectCode(request.getProjectCode());
+            auditLog.setSourceChannel(request.getSourceChannel());
+            auditLog.setSourceId(request.getSourceId());
+            auditLog.setSubject(request.getSubject());
+            auditLog.setIssue(false);
+            auditLog.setClassificationTier("ATTACHMENT_FILTER_RULE");
+            auditLog.setClassificationReason(request.getClassificationReason() != null ? 
+                request.getClassificationReason() : "Skipped (False Case): Evaluated as non-issue noise.");
+            auditLog.setAuditStatus("IGNORED");
+            auditLogRepository.save(auditLog);
+
+            log.info("Recorded false/noise case in audit_logs: '{}'", request.getSubject());
+            return new EventResponse("IGNORED_NOISE", null, false, 0);
+        }
+
+        // --- 2. TRUE CASE HANDLING: Valid Incidents & Jira Creation ---
         String signatureHash = signatureService.generateSignature(request);
         Optional<Incident> existingIncident = incidentRepository.findBySignatureHash(signatureHash);
 
-        // Capture internal server timestamp automatically upon receipt
-        Instant now = Instant.now();
-
         if (existingIncident.isPresent()) {
-            // CASE A: DUPLICATE INCIDENT DETECTED
             Incident incident = existingIncident.get();
 
-            // Dynamic lookup to update classifier tier if missing
             if (incident.getClassifierTier() == null || incident.getClassifierTier().trim().isEmpty()) {
                 incident.setClassifierTier(classificationService.classify(request));
             }
 
             int newCount = incident.getOccurrenceCount() + 1;
             incident.setOccurrenceCount(newCount);
-
-            // Updates internal timestamp for latest detection
             incident.setLastDetectedAt(now);
-
             incidentRepository.save(incident);
 
-            // Append duplicate detection comment to existing Jira issue
+            // Also record duplicate true case in audit logs
+            AuditLog auditLog = new AuditLog();
+            auditLog.setProjectCode(request.getProjectCode());
+            auditLog.setSourceChannel(request.getSourceChannel());
+            auditLog.setSourceId(request.getSourceId());
+            auditLog.setSubject(request.getSubject());
+            auditLog.setIssue(true);
+            auditLog.setClassificationTier(incident.getClassifierTier());
+            auditLog.setClassificationReason("Duplicate incident occurrence incremented to " + newCount);
+            auditLog.setAuditStatus("PROCESSED_DUPLICATE");
+            auditLogRepository.save(auditLog);
+
             String comment = String.format("Duplicate error detected again on node '%s' for Order '%s' at %s. Total occurrences: %d",
                     request.getNode(), request.getOrderNo(), now.toString(), newCount);
 
             try {
                 jiraService.addComment(incident.getJiraKey(), comment);
             } catch (Exception e) {
-                // Log warning if Jira comment fails, without breaking DB transaction
-                log.warn("Failed to append duplicate comment to Jira Issue {}: {}", 
-                        incident.getJiraKey(), e.getMessage());
+                log.warn("Failed to append duplicate comment to Jira Issue {}: {}", incident.getJiraKey(), e.getMessage());
             }
 
-            return new EventResponse(
-                    "DUPLICATE_UPDATED",
-                    incident.getJiraKey(),
-                    true,
-                    newCount
-            );
+            return new EventResponse("DUPLICATE_UPDATED", incident.getJiraKey(), true, newCount);
         } else {
-            // CASE B: NEW UNIQUE INCIDENT DETECTED
-
-            // Dynamic Classification via Registry/Rules
             String classifierTier = classificationService.classify(request);
+            
+            String jiraKey = null;
+            try {
+                jiraKey = jiraService.createJiraIssue(request, classifierTier);
+            } catch (Exception e) {
+                log.error("Jira issue creation failed, proceeding with local DB save. Error: {}", e.getMessage());
+                jiraKey = "JIRA_SYNC_FAILED";
+            }
 
-            // Create Jira Ticket (passes request object and derived classification tier)
-            String jiraKey = jiraService.createJiraIssue(request, classifierTier);
-
-            // Populate Incident Entity
             Incident newIncident = new Incident();
+            newIncident.setProjectCode(request.getProjectCode());
             newIncident.setSignatureHash(signatureHash);
             newIncident.setJiraKey(jiraKey);
             newIncident.setIntegrationName(request.getIntegrationName());
@@ -100,8 +119,6 @@ public class EventService {
             newIncident.setErrorCode(request.getErrorCode());
             newIncident.setEnv(request.getEnv());
             newIncident.setOrderNo(request.getOrderNo());
-
-            // Initial state & timestamps
             newIncident.setStatus("OPEN");
             newIncident.setStatusChangedAt(now);
             newIncident.setClassifierTier(classifierTier);
@@ -111,18 +128,24 @@ public class EventService {
 
             incidentRepository.save(newIncident);
 
-            return new EventResponse(
-                    "JIRA_CREATED",
-                    jiraKey,
-                    false,
-                    1
-            );
+            // Record successful true case in audit logs so it is visible in DB tables
+            AuditLog auditLog = new AuditLog();
+            auditLog.setProjectCode(request.getProjectCode());
+            auditLog.setSourceChannel(request.getSourceChannel());
+            auditLog.setSourceId(request.getSourceId());
+            auditLog.setSubject(request.getSubject());
+            auditLog.setIssue(true);
+            auditLog.setClassificationTier(classifierTier);
+            auditLog.setClassificationReason(request.getClassificationReason() != null ? 
+                request.getClassificationReason() : "Successfully created Incident and Jira issue: " + jiraKey);
+            auditLog.setAuditStatus("PROCESSED");
+            auditLogRepository.save(auditLog);
+
+            log.info("Successfully processed True Case and saved to incidents & audit_logs: '{}'", request.getSubject());
+            return new EventResponse("JIRA_CREATED", jiraKey, false, 1);
         }
     }
 
-    /**
-     * Synchronizes Incident Status Updates triggered via Jira Webhooks
-     */
     @Transactional
     public boolean updateStatusFromJira(String jiraKey, String newStatus) {
         if (jiraKey == null || newStatus == null) {
@@ -130,11 +153,8 @@ public class EventService {
         }
 
         Optional<Incident> incidentOpt = incidentRepository.findByJiraKey(jiraKey);
-
         if (incidentOpt.isPresent()) {
             Incident incident = incidentOpt.get();
-
-            // Stamp new timestamp only if status actually changes
             if (incident.getStatus() == null || !incident.getStatus().equalsIgnoreCase(newStatus)) {
                 incident.setStatus(newStatus.toUpperCase());
                 incident.setStatusChangedAt(Instant.now());

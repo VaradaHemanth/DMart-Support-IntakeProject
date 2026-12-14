@@ -10,7 +10,10 @@ public class SignatureRegistry {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(name = "pattern_name", nullable = false, unique = true)
+    @Column(name = "project_code", nullable = false)
+    private String projectCode;
+
+    @Column(name = "pattern_name", nullable = false)
     private String patternName;
 
     @Column(name = "category", nullable = false)
@@ -22,56 +25,19 @@ public class SignatureRegistry {
     @Column(name = "standard_effort_mins")
     private Integer standardEffortMins;
 
-    // Constructors
-    public SignatureRegistry() {
-    }
+    // Constructors, Getters and Setters
+    public SignatureRegistry() {}
 
-    public SignatureRegistry(Long id, String patternName, String category, String defaultSeverity, Integer standardEffortMins) {
-        this.id = id;
-        this.patternName = patternName;
-        this.category = category;
-        this.defaultSeverity = defaultSeverity;
-        this.standardEffortMins = standardEffortMins;
-    }
-
-    // Explicit Getters and Setters
-    public Long getId() {
-        return id;
-    }
-
-    public void setId(Long id) {
-        this.id = id;
-    }
-
-    public String getPatternName() {
-        return patternName;
-    }
-
-    public void setPatternName(String patternName) {
-        this.patternName = patternName;
-    }
-
-    public String getCategory() { 
-        return category;
-    }
-
-    public void setCategory(String category) {
-        this.category = category;
-    }
-
-    public String getDefaultSeverity() {
-        return defaultSeverity;
-    }
-
-    public void setDefaultSeverity(String defaultSeverity) {
-        this.defaultSeverity = defaultSeverity;
-    }
-
-    public Integer getStandardEffortMins() {
-        return standardEffortMins;
-    }
-
-    public void setStandardEffortMins(Integer standardEffortMins) {
-        this.standardEffortMins = standardEffortMins;
-    }
+    public Long getId() { return id; }
+    public void setId(Long id) { this.id = id; }
+    public String getProjectCode() { return projectCode; }
+    public void setProjectCode(String projectCode) { this.projectCode = projectCode; }
+    public String getPatternName() { return patternName; }
+    public void setPatternName(String patternName) { this.patternName = patternName; }
+    public String getCategory() { return category; }
+    public void setCategory(String category) { this.category = category; }
+    public String getDefaultSeverity() { return defaultSeverity; }
+    public void setDefaultSeverity(String defaultSeverity) { this.defaultSeverity = defaultSeverity; }
+    public Integer getStandardEffortMins() { return standardEffortMins; }
+    public void setStandardEffortMins(Integer standardEffortMins) { this.standardEffortMins = standardEffortMins; }
 }
